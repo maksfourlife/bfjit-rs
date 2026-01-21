@@ -53,6 +53,8 @@ impl BfState {
 pub enum RunError {
     #[snafu(display("out of data bounds"))]
     OutOfDataBounds,
+    #[snafu(display("unknown error code: {code}"))]
+    Unknown { code: i32 },
 }
 
 pub fn interpret(ir: &[IrOp]) -> Result<BfState, RunError> {

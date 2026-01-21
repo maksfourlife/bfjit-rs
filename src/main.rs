@@ -42,14 +42,21 @@ fn exec(args: &Args, source: &str) -> Result<()> {
     if args.debug {
         println!("{ops:?}");
     }
-    let state = if args.jit {
+    let res = if args.jit {
         let res = jit_compile(&ops)?;
         res.run()
     } else {
-        interpret(&ops)?
+        interpret(&ops)
     };
-    if args.debug {
-        println!("{}", state.display());
+    match res {
+        Ok(state) => {
+            if args.debug {
+                println!("{}", state.display());
+            }
+        }
+        Err(err) => {
+            eprintln!("Error: {err}");
+        }
     }
     Ok(())
 }

@@ -4,15 +4,15 @@ use dynasmrt::{DynasmApi, DynasmLabelApi, ExecutableBuffer, dynasm};
 use snafu::{ResultExt, Snafu};
 
 use crate::{
-    interpreter::BfState,
+    interpreter::{BfState, DATA_SIZE, RunError},
     ir::IrOp,
     libc::{getchar, putchar},
 };
 
 #[derive(Debug, Snafu)]
 pub enum JitCompileError {
-    #[snafu(display("Could not initialize assembly"))]
-    InitializeAssembly { source: std::io::Error },
+    #[snafu(display("Could not initialize"))]
+    Initialize { source: std::io::Error },
     #[snafu(display("Could not finalize"))]
     Finalize,
 }
@@ -25,27 +25,26 @@ pub struct JitCompilationResult {
 }
 
 impl JitCompilationResult {
-    pub fn run(&self) -> BfState {
+    pub fn run(&self) -> Result<BfState, RunError> {
         let mut state = BfState::new();
-        let _code = (self.fun)(&mut state as *mut _);
-        state
+        let code = (self.fun)(&mut state as *mut _);
+        match code {
+            0 => Ok(state),
+            1 => Err(RunError::OutOfDataBounds),
+            _ => Err(RunError::Unknown { code }),
+        }
     }
 }
 
 const OPERATION_SIZE: i32 = 5 * 4;
 
 pub fn jit_compile(ir: &[IrOp]) -> Result<JitCompilationResult, JitCompileError> {
-    // let now = std::time::Instant::now();
+    let now = std::time::Instant::now();
 
-    let mut ops = dynasmrt::aarch64::Assembler::new().context(InitializeAssemblySnafu)?;
+    let mut ops = dynasmrt::aarch64::Assembler::new().context(InitializeSnafu)?;
 
     let getchar_ptr = getchar as usize;
     let putchar_ptr = putchar as usize;
-
-    // println!(
-    //     "getchar = {:?}, putchar = {:?}",
-    //     getchar_ptr as *const (), putchar_ptr as *const ()
-    // );
 
     dynasm!(ops
         ; ->getchar:
@@ -66,6 +65,9 @@ pub fn jit_compile(ir: &[IrOp]) -> Result<JitCompilationResult, JitCompileError>
         ; blr   x1
         ; ldp   x29, x30, [sp], 16
         ; ret
+        ; ->out_of_bounds:
+        ; mov   w0, #1
+        ; b ->end
     );
 
     let run_fn_offset = ops.offset();
@@ -82,16 +84,16 @@ pub fn jit_compile(ir: &[IrOp]) -> Result<JitCompilationResult, JitCompileError>
             IrOp::Inc(n) => {
                 dynasm!(ops
                     ; add   x1, x1, *n as u32
-                    ; nop
-                    ; nop
-                    ; nop
+                    ; mov   x2, DATA_SIZE as _
+                    ; cmp   x1, x2
+                    ; b.gt  ->out_of_bounds
                     ; nop
                 );
             }
             IrOp::Dec(n) => {
                 dynasm!(ops
-                    ; sub   x1, x1, *n as u32
-                    ; nop
+                    ; subs  x1, x1, *n as u32
+                    ; b.mi  ->out_of_bounds
                     ; nop
                     ; nop
                     ; nop
@@ -152,11 +154,13 @@ pub fn jit_compile(ir: &[IrOp]) -> Result<JitCompilationResult, JitCompileError>
                     ; nop
                     ; nop
                 );
-            } // IrOp::Comment(_) => {}
+            }
         }
     }
 
     dynasm!(ops
+        ; mov   w0, #0 // sucesss return code
+        ; ->end:
         ; ldr   x2, [sp, 16] // load *state to x2
         ; str   x1, [x2]     // store dp to state->dp
         ; ldp   x29, x30, [sp], 48
@@ -165,9 +169,7 @@ pub fn jit_compile(ir: &[IrOp]) -> Result<JitCompilationResult, JitCompileError>
 
     let buf = ops.finalize().map_err(|_| JitCompileError::Finalize)?;
 
-    // println!("{:?}", &buf[..]);
-
-    // dbg!(now.elapsed());
+    dbg!(now.elapsed());
 
     let ptr = buf.ptr(run_fn_offset);
 
