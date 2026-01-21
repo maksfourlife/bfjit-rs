@@ -3,12 +3,11 @@ use std::{fs, io::stdin};
 use anyhow::Result;
 use clap::Parser;
 
-use crate::{
-    ir::{compile_ir, run_ir},
-    tokens::Tokenizable,
-};
+use crate::{interpreter::interpret, ir::compile_to_ir, jit::jit_compile, tokens::Tokenizable};
 
+mod interpreter;
 mod ir;
+mod jit;
 mod libc;
 mod tokens;
 
@@ -24,24 +23,33 @@ struct Args {
 fn main() -> Result<()> {
     let args = Args::parse();
 
-    if let Some(file) = args.file {
+    if let Some(file) = &args.file {
         let source = fs::read_to_string(file)?;
-        let ops = compile_ir(source.chars().tokenize())?;
-        let res = run_ir(&ops)?;
-        if args.debug {
-            println!("{res:?}");
-        }
+        exec(&args, &source)?;
     } else {
         loop {
             let mut source = String::new();
             stdin().read_line(&mut source)?;
-            let ops = compile_ir(source.chars().tokenize())?;
-            let res = run_ir(&ops)?;
-            if args.debug {
-                println!("{res:?}");
-            }
+            exec(&args, &source)?;
         }
     }
 
+    Ok(())
+}
+
+fn exec(args: &Args, source: &str) -> Result<()> {
+    let ops = compile_to_ir(source.chars().tokenize())?;
+    if args.debug {
+        println!("{ops:?}");
+    }
+    let state = if args.jit {
+        let res = jit_compile(&ops)?;
+        res.run()
+    } else {
+        interpret(&ops)?
+    };
+    if args.debug {
+        println!("{}", state.display());
+    }
     Ok(())
 }

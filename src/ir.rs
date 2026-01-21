@@ -1,11 +1,6 @@
-use std::ffi::c_int;
-
 use snafu::Snafu;
 
-use crate::{
-    libc::{getchar, putchar},
-    tokens::Token,
-};
+use crate::tokens::Token;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IrOp {
@@ -17,19 +12,20 @@ pub enum IrOp {
     Accept,
     JumpIfZero(usize),
     JumpIfNonZero(usize),
-    Comment(Vec<char>),
+    // Comment(Vec<char>),
 }
 
 impl IrOp {
-    fn from_token(token: Token) -> Self {
+    fn from_token(token: Token) -> Option<Self> {
         match token {
-            Token::Inc => Self::Inc(1),
-            Token::Dec => Self::Dec(1),
-            Token::Add => Self::Add(1),
-            Token::Sub => Self::Sub(1),
-            Token::Output => Self::Output,
-            Token::Accept => Self::Accept,
-            Token::Comment(ch) => Self::Comment(vec![ch]),
+            Token::Inc => Some(Self::Inc(1)),
+            Token::Dec => Some(Self::Dec(1)),
+            Token::Add => Some(Self::Add(1)),
+            Token::Sub => Some(Self::Sub(1)),
+            Token::Output => Some(Self::Output),
+            Token::Accept => Some(Self::Accept),
+            // Token::Comment(ch) => Self::Comment(vec![ch]),
+            Token::Comment(_) => None,
             Token::JumpIfZero | Token::JumpIfNonZero => panic!("can't use jump tokens here"),
         }
     }
@@ -68,10 +64,10 @@ impl IrOp {
                 *n += 1;
                 true
             }
-            (Self::Comment(comment), Token::Comment(ch)) => {
-                comment.push(ch);
-                true
-            }
+            // (Self::Comment(comment), Token::Comment(ch)) => {
+            //     comment.push(ch);
+            //     true
+            // }
             _ => false,
         }
     }
@@ -83,9 +79,11 @@ pub enum CompileIrError {
     NoMatchingJumpIfZeroToken,
     #[snafu(display("expected jump if zero op"))]
     ExpectedJumpIfZeroOp,
+    #[snafu(display("unmatched jump if zero token"))]
+    UnmatchedJumpIfZeroToken,
 }
 
-pub fn compile_ir<I>(tokens: I) -> Result<Vec<IrOp>, CompileIrError>
+pub fn compile_to_ir<I>(tokens: I) -> Result<Vec<IrOp>, CompileIrError>
 where
     I: Iterator<Item = Token>,
 {
@@ -118,68 +116,15 @@ where
                     && last.merge(token)
                 {
                 } else {
-                    ops.push(IrOp::from_token(token));
+                    ops.extend(IrOp::from_token(token));
                 }
             }
         }
+    }
+
+    if !stack.is_empty() {
+        return Err(CompileIrError::UnmatchedJumpIfZeroToken);
     }
 
     Ok(ops)
-}
-
-#[derive(Debug)]
-pub struct RunResult {
-    pub ip: usize,
-    pub dp: usize,
-    pub cells: Vec<u8>,
-}
-
-#[derive(Debug, Snafu)]
-pub enum RunError {
-    #[snafu(display("out of data bounds"))]
-    OutOfDataBounds,
-}
-
-pub fn run_ir(ir: &[IrOp]) -> Result<RunResult, RunError> {
-    let mut res = RunResult {
-        ip: 0,
-        dp: 0,
-        cells: vec![0],
-    };
-
-    while res.ip < ir.len() {
-        match &ir[res.ip] {
-            IrOp::Inc(n) => {
-                res.dp += n;
-                if let Some(diff) = res.dp.checked_sub(res.cells.len()) {
-                    res.cells.extend(vec![0; diff + 1]);
-                }
-            }
-            IrOp::Dec(n) => res.dp = res.dp.checked_sub(*n).ok_or(RunError::OutOfDataBounds)?,
-            IrOp::Add(n) => {
-                let cell = &mut res.cells[res.dp];
-                (*cell, _) = cell.overflowing_add(*n);
-            }
-            IrOp::Sub(n) => {
-                let cell = &mut res.cells[res.dp];
-                (*cell, _) = cell.overflowing_sub(*n);
-            }
-            IrOp::Output => {
-                unsafe { putchar(res.cells[res.dp] as c_int) };
-            }
-            IrOp::Accept => res.cells[res.dp] = unsafe { getchar() } as u8,
-            IrOp::JumpIfZero(index) if res.cells[res.dp] == 0 => {
-                res.ip = *index;
-                continue;
-            }
-            IrOp::JumpIfNonZero(index) if res.cells[res.dp] != 0 => {
-                res.ip = *index;
-                continue;
-            }
-            _ => {}
-        }
-        res.ip += 1;
-    }
-
-    Ok(res)
 }
